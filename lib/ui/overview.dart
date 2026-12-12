@@ -69,7 +69,7 @@ class Overview extends StatelessWidget {
     final icmp = rows.where((s) => s.target.protocol == Protocol.icmp).toList();
     final main =
         icmp.where((s) => s.target.region == Region.domestic).lastOrNull ??
-        icmp.lastOrNull;
+        icmp.where((s) => s.target.region == Region.global).lastOrNull;
     final stats = Stats.of(icmp.where((s) => s.target.id == main?.target.id));
     final dns = rows.where((s) => s.target.protocol == Protocol.dns).lastOrNull;
     final web = rows

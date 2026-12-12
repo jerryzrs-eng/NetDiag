@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "resource.h"
 
 #include <optional>
 
@@ -14,6 +15,12 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  const auto icon = LoadImageW(GetModuleHandleW(nullptr),
+      MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+  if (icon) {
+    SendMessageW(GetHandle(), WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+  }
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface

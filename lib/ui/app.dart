@@ -249,35 +249,40 @@ class _ShellState extends State<_Shell> {
                               icon: const Icon(Icons.menu),
                             ),
                           ),
-                        Flexible(
-                          child: Text(
-                            sections[page],
-                            style: TextStyle(
-                              fontSize: mobile ? 18 : 23,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  sections[page],
+                                  style: TextStyle(
+                                    fontSize: mobile ? 18 : 23,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (!mobile) ...[
+                                gap(18),
+                                dot(
+                                  m.paused || !enabled
+                                      ? context.muted
+                                      : active
+                                      ? context.good
+                                      : context.warn,
+                                ),
+                                gap(7),
+                                Text(
+                                  state,
+                                  style: TextStyle(
+                                    color: context.muted,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                        if (!mobile) ...[
-                          gap(18),
-                          dot(
-                            m.paused || !enabled
-                                ? context.muted
-                                : active
-                                ? context.good
-                                : context.warn,
-                          ),
-                          gap(7),
-                          Text(
-                            state,
-                            style: TextStyle(
-                              color: context.muted,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                        const Spacer(),
                         if (w >= 995 && m.samples.isNotEmpty)
                           Text(
                             '更新于 ${clock(m.samples.last.at)}',
