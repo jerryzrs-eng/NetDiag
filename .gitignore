@@ -1,0 +1,26 @@
+# Local measurements, personal settings and credentials
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.pcap*
+*.pem
+*.key
+*.pfx
+.env*
+reports/
+local/
+screenshots/
+*.zip
+*.exe
+*.dll
+*.pdb
+.vscode/
+.idea/
+*.iml
+.dart_tool/
+build/
+coverage/
+.flutter-plugins*
+windows/flutter/ephemeral/
+
