@@ -1,0 +1,61 @@
+name: NetDiag CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib bin test
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub -r expanded
+      - name: Build Windows x64
+        if: runner.os == 'Windows'
+        run: flutter build windows --release --no-pub
+      - name: Test native ABI and loopback
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tool/test_native.ps1 -Dll build/windows/x64/runner/Release/netdiag_native.dll
+      - name: Verify tray control when an interactive shell is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Process explorer -ErrorAction SilentlyContinue) {
+            ./tool/test_tray.ps1 -Exe build/windows/x64/runner/Release/netdiag.exe
+          } else {
+            Write-Output '::notice::No Explorer desktop. Run the tray suite on a Windows desktop.'
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: runner.os == 'Windows'
+        with:
+          name: NetDiag-windows-x64-${{ github.sha }}
+          path: build/windows/x64/runner/Release/
+          retention-days: 14
+          if-no-files-found: error
