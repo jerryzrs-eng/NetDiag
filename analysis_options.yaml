@@ -3,4 +3,3 @@ analyzer:
   exclude:
     - build/**
     - windows/**
-
