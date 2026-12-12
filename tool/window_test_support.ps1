@@ -55,7 +55,9 @@ namespace NetDiag {
                   (SELECT COUNT(*) FROM events JOIN findings ON findings.event=events.id
                      WHERE events.kind='manual'),
                   (SELECT COUNT(*) FROM settings WHERE k='paused' AND v='false'),
-                  (SELECT COUNT(*) FROM pragma_quick_check WHERE quick_check='ok')
+                  (SELECT COUNT(*) FROM pragma_quick_check WHERE quick_check='ok'),
+                  SUM(json_extract(body,'$.payloadBytes')),
+                  COUNT(json_extract(body,'$.payloadBytes'))
                 FROM samples";
             try {
                 if (sqlite3_open_v2(path, out db, 1, IntPtr.Zero) != 0 ||
@@ -63,7 +65,7 @@ namespace NetDiag {
                     sqlite3_step(query) != 100) {
                     throw new InvalidOperationException("Could not read isolated history.");
                 }
-                var values = new long[5];
+                var values = new long[7];
                 for (int i=0; i<values.Length; i++) values[i] = sqlite3_column_int64(query, i);
                 return values;
             } finally {
@@ -84,5 +86,7 @@ function Read-TestHistory([string]$Path) {
         manualEventsWithFindings = $facts[2]
         resumeSaved = ($facts[3] -eq 1)
         quickCheckPassed = ($facts[4] -eq 1)
+        payloadBytes = $facts[5]
+        samplesWithPayload = $facts[6]
     }
 }

@@ -14,6 +14,7 @@ Map<String, dynamic> buildReport(
   Thresholds thresholds = const Thresholds(),
 }) {
   final ids = <String, int>{};
+  final sessions = <String, int>{};
   for (final s in rows) {
     ids.putIfAbsent(s.target.id, () => ids.length + 1);
   }
@@ -58,7 +59,23 @@ Map<String, dynamic> buildReport(
             'region': s.target.region.name,
             'family': s.family.name,
             'outcome': s.outcome.name,
+            if (const {
+              'dns',
+              'tcp',
+              'tls',
+              'send',
+              'ttfb',
+              'download',
+              'icmp',
+              'http',
+            }.contains(s.failedStage))
+              'failedStage': s.failedStage,
+            'environment': sessions.putIfAbsent(
+              s.environment,
+              () => sessions.length + 1,
+            ),
             'ms': s.ms,
+            'payloadBytes': s.payloadBytes,
             'statusCode': s.statusCode,
             'simulated': s.simulated,
             'stages': {

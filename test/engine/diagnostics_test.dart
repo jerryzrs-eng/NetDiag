@@ -8,6 +8,119 @@ import 'package:netdiag/simulation/simulation.dart';
 import 'fixtures.dart';
 
 void main() {
+  test('系统解析与连接前的解析连续失败，仅提示 DNS，不归因回显或服务', () {
+    for (final protocol in Protocol.values) {
+      final target = service('name.test', protocol);
+      for (final outcome in [
+        Outcome.dnsError,
+        Outcome.timeout,
+        Outcome.refused,
+        Outcome.unreachable,
+      ]) {
+        final rows = [
+          for (var i = 0; i < 5; i++)
+            point(
+              i,
+              target: target,
+              outcome: outcome,
+              failedStage: outcome == Outcome.dnsError ? null : 'dns',
+            ),
+        ];
+        final f = diagnose(rows).single;
+        expect(f.code, 'dnsFailure', reason: '$protocol $outcome');
+        expect(f.evidence.first.outcome, outcome);
+        expect(diagnose(rows.take(1)).single.code, 'insufficient');
+      }
+    }
+  });
+  test('解析超时与其他目标回显超时不能共同推出断网，解析成功提供反例', () {
+    final host = service('app.test', Protocol.https);
+    final dns = service('app.test', Protocol.dns);
+    final rows = [
+      for (var i = 0; i < 3; i++)
+        point(i, target: host, outcome: Outcome.timeout, failedStage: 'dns'),
+    ];
+    final findings = diagnose([
+      ...rows,
+      for (var i = 0; i < 3; i++)
+        point(i, outcome: Outcome.timeout, failedStage: 'icmp'),
+    ]);
+    expect(
+      findings.map((f) => f.code),
+      unorderedEquals(['dnsFailure', 'noEcho']),
+    );
+    final mismatch = diagnose([
+      ...rows,
+      for (var i = 0; i < 3; i++) point(i, target: dns),
+    ]).single;
+    expect(mismatch.code, 'dnsFailure');
+    expect(mismatch.confidence, '低');
+    expect(mismatch.conflicts.single.target, dns);
+    final genuine = [
+      for (var i = 0; i < 3; i++)
+        point(i, target: host, outcome: Outcome.timeout, failedStage: 'tcp'),
+    ];
+    expect(diagnose(genuine).single.code, 'service');
+  });
+  test('脱敏诊断保留规范失败阶段，剔除环境标识和任意字符串', () {
+    const secret = 'private-stage';
+    final host = service('private.test', Protocol.https);
+    for (final stage in [
+      'dns',
+      'tcp',
+      'tls',
+      'send',
+      'ttfb',
+      'download',
+      'icmp',
+      secret,
+    ]) {
+      final f = diagnose([
+        for (var i = 0; i < 2; i++)
+          point(
+            i,
+            target: host,
+            environment: secret,
+            failedStage: stage,
+            outcome: Outcome.timeout,
+          ),
+      ]).single;
+      expect(jsonEncode(f), isNot(contains(secret)));
+      expect(
+        f.toJson()['evidence'].first['failedStage'],
+        stage == secret ? null : stage,
+      );
+    }
+  });
+  test('跨网络回放只判断最新连续环境，旧网络独有目标和更晚的模拟记录都不参与', () {
+    final dns = service('name.test', Protocol.dns);
+    final old = [
+      for (var i = 0; i < 3; i++)
+        point(i, target: dns, outcome: Outcome.dnsError, environment: 'old'),
+    ];
+    final newRows = [for (var i = 3; i < 5; i++) point(i, environment: 'new')];
+    final current = diagnose([...newRows, ...old, point(8, simulated: true)])
+        .single;
+    expect(current.code, 'insufficient');
+    expect(current.evidence.every((s) => s.environment == 'new'), isTrue);
+    expect(diagnose(old).single.code, 'dnsFailure');
+    expect(
+      diagnose([
+        ...old,
+        ...newRows,
+        point(5, target: dns, environment: 'old', outcome: Outcome.dnsError),
+      ]).single.code,
+      'insufficient',
+    );
+    final load = [
+      for (var i = 0; i < 8; i++) point(i, environment: 'new', ms: 180),
+    ];
+    final idle = [
+      for (var i = 0; i < 8; i++) point(i, environment: 'old', ms: 20),
+    ];
+    expect(diagnose(load, idleSamples: idle).single.code, 'insufficient');
+  });
+
   test('跨层异常只取观测时段交集，错时出现的症状单独报告', () {
     final dns = service('resolver.test', Protocol.dns);
     final app = service('app.test', Protocol.tls);

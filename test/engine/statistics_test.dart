@@ -5,6 +5,33 @@ import 'package:netdiag/statistics/statistics.dart';
 import 'fixtures.dart';
 
 void main() {
+  test('解析超时没有发送回显，丢包率不计该样本', () {
+    final row = point(0, outcome: Outcome.timeout, failedStage: 'dns');
+    expect(Stats.of([row]).lossRate, isNull);
+    expect(
+      Stats.of([
+        row,
+        point(1),
+        point(2, outcome: Outcome.timeout, failedStage: 'icmp'),
+      ]).lossRate,
+      .5,
+    );
+  });
+  test('环境段按全局时间隔离，默认路径 unknown 不代表同一网络', () {
+    final other = service('second.test', Protocol.tcp);
+    final a = [for (var i = 0; i < 3; i++) point(i, environment: 'a', ms: 500)];
+    final b = [
+      for (var i = 3; i < 6; i++) point(i, target: other, environment: 'b'),
+    ];
+    final back = point(6, environment: 'a', ms: 17);
+    expect(samePath(back, point(7, environment: 'b')), isFalse);
+    expect(seriesKey(back), isNot(seriesKey(point(7, environment: 'b'))));
+    expect(qualityScore([...a, ...b]), isNull);
+    final rows = [back, ...b, ...a, point(9, simulated: true)];
+    expect(recentSeries(rows).single.single, back);
+    expect(Stats.of(rows).mean, 17);
+    expect(Stats.of(rows).count, 1);
+  });
   test('按时间排序并只统计最近目标与协议', () {
     final s = Stats.of([
       point(3, ms: 2),

@@ -12,6 +12,7 @@ typedef SeriesKey = ({
   Family family,
   DnsMode resolver,
   String? server,
+  String environment,
   String path,
   bool simulated,
 });
@@ -26,6 +27,7 @@ SeriesKey seriesKey(Sample s) => (
   family: s.family,
   resolver: s.target.dnsMode,
   server: s.target.dnsServer,
+  environment: s.environment,
   path: s.path,
   simulated: s.simulated,
 );
@@ -34,6 +36,14 @@ bool measured(Sample s) => switch (s.outcome) {
   Outcome.cancelled || Outcome.unsupported || Outcome.error => false,
   _ => true,
 };
+
+/// A hostname lookup may fail before a single packet reaches the endpoint.
+bool failedLookup(Sample s) =>
+    !s.ok &&
+    (s.failedStage == 'dns' ||
+        s.outcome == Outcome.dnsError ||
+        s.outcome == Outcome.nxdomain ||
+        s.outcome == Outcome.servfail);
 
 /// An HTTP response can establish reachability even when access was denied.
 bool reachable(Sample s) =>
@@ -66,15 +76,24 @@ List<Sample> _ordered(Iterable<Sample> input) {
   return rows;
 }
 
+/// First isolate real data. A return to A after an intervening B starts a new
+/// segment even if the environment identifier is reused and paths are unknown.
+List<Sample> _activeSegment(Iterable<Sample> input) {
+  final rows = _ordered(input);
+  if (rows.any((s) => !s.simulated)) rows.removeWhere((s) => s.simulated);
+  if (rows.isEmpty || rows.last.simulated) return rows;
+  final current = rows.last.environment;
+  final boundary = rows.lastIndexWhere((s) => s.environment != current);
+  return boundary < 0 ? rows : rows.sublist(boundary + 1);
+}
+
 /// Most recent contiguous block per stream for cross-target comparisons.
 /// The clock is the latest sample so historical replay is deterministic.
 /// Mixed real/synthetic input always discards synthetic data.
 List<List<Sample>> recentSeries(Iterable<Sample> input, {int window = 120}) {
   if (window < 1) throw RangeError.value(window, 'window');
-  final rows = input.toList();
-  if (rows.any((s) => !s.simulated)) rows.removeWhere((s) => s.simulated);
-  if (rows.isEmpty) return const [];
-  final ordered = _ordered(rows);
+  final ordered = _activeSegment(input);
+  if (ordered.isEmpty) return const [];
   final end = ordered.last.at;
   final groups = <SeriesKey, List<Sample>>{};
   final current = <String, SeriesKey>{};
@@ -122,7 +141,7 @@ class Stats {
 
   factory Stats.of(Iterable<Sample> samples, {int window = 120}) {
     if (window < 1) throw RangeError.value(window, 'window');
-    final rows = _ordered(samples);
+    final rows = _activeSegment(samples);
     final last = rows.lastOrNull;
     final key = last == null ? null : seriesKey(last);
     final seq = rows.reversed
@@ -149,7 +168,7 @@ class Stats {
       }
       n++;
       if (reachable(s)) available++;
-      if (s.outcome == Outcome.timeout) timeouts++;
+      if (s.outcome == Outcome.timeout && !failedLookup(s)) timeouts++;
       if (s.ok) {
         successes++;
         start = null;
@@ -201,6 +220,8 @@ class Stats {
 
 bool samePath(Sample a, Sample b) =>
     a.target.host.toLowerCase() == b.target.host.toLowerCase() &&
+    a.environment == b.environment &&
+    a.simulated == b.simulated &&
     a.path == b.path &&
     a.family == b.family;
 

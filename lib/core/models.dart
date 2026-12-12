@@ -11,6 +11,7 @@ enum Outcome {
   refused,
   nxdomain,
   servfail,
+  dnsError,
   tlsError,
   httpError,
   denied,
@@ -108,6 +109,9 @@ class Sample {
     this.family = Family.auto,
     this.path = 'unknown',
     this.detail,
+    this.failedStage,
+    this.payloadBytes,
+    this.environment = '',
     this.simulated = false,
   }) : assert(ms == null || (outcome == Outcome.ok && ms >= 0));
   final Target target;
@@ -119,7 +123,27 @@ class Sample {
   final List<String> addresses;
   final Family family;
   final String path;
-  final String? detail;
+  final String? detail, failedStage;
+
+  /// Observed payload only. Excludes system DNS, handshakes and framing below the probe.
+  final int? payloadBytes;
+  final String environment;
+  Sample inEnvironment(String id) => Sample(
+    target: target,
+    at: at,
+    outcome: outcome,
+    ms: ms,
+    stages: stages,
+    statusCode: statusCode,
+    addresses: addresses,
+    family: family,
+    path: path,
+    detail: detail,
+    failedStage: failedStage,
+    payloadBytes: payloadBytes,
+    environment: id,
+    simulated: simulated,
+  );
   final bool simulated;
   bool get ok => outcome == Outcome.ok;
   Map<String, dynamic> toJson() => {
@@ -133,6 +157,9 @@ class Sample {
     'family': family.name,
     'path': path,
     'detail': detail,
+    'failedStage': failedStage,
+    'payloadBytes': payloadBytes,
+    'environment': environment,
     'simulated': simulated,
   };
   factory Sample.fromJson(Map<String, dynamic> json) => Sample(
@@ -148,6 +175,9 @@ class Sample {
     family: Family.values.byName(json['family']),
     path: json['path'],
     detail: json['detail'],
+    failedStage: json['failedStage'],
+    payloadBytes: json['payloadBytes'],
+    environment: json['environment'] ?? '',
     simulated: json['simulated'] ?? false,
   );
 }

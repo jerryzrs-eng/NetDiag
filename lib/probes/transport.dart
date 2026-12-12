@@ -6,31 +6,58 @@ import 'dart:typed_data';
 import 'package:netdiag/core/models.dart';
 import 'package:netdiag/probes/dns_wire.dart';
 
+typedef SystemLookup = Future<List<InternetAddress>> Function(
+  String host, {
+  required InternetAddressType type,
+});
+
 /// Direct sockets via the OS routing table. A transparent proxy or tunnel
 /// cannot be ruled out, so Sample.path deliberately remains "unknown".
 class TransportProbe implements Probe {
-  const TransportProbe({this.context});
+  const TransportProbe({this.context, this.lookup = InternetAddress.lookup});
 
   /// Tests can supply an isolated trust store for their local TLS server.
   final SecurityContext? context;
+  final SystemLookup lookup;
 
   @override
   Future<Sample> run(Target target, CancelToken token) =>
-      _Attempt(target, context).start(token);
+      _Attempt(target, context, lookup).start(token);
+}
+
+// Keep the machine-readable stage separate from localized status text.
+enum _Phase {
+  configuration('配置', null),
+  systemDns('系统 DNS', 'dns'),
+  udpDns('UDP DNS', 'dns'),
+  tcpDns('TCP DNS', 'dns'),
+  tcp('TCP', 'tcp'),
+  tls('TLS', 'tls'),
+  send('HTTP 发送', 'send'),
+  ttfb('HTTP 首字节', 'ttfb'),
+  download('HTTP 响应头', 'download'),
+  http('HTTP', 'http');
+
+  const _Phase(this.label, this.stage);
+  final String label;
+  final String? stage;
 }
 
 class _Attempt {
-  _Attempt(this.target, this.context) : family = target.family;
+  _Attempt(this.target, this.context, this.lookup) : family = target.family;
 
   final Target target;
   final SecurityContext? context;
+  final SystemLookup lookup;
   final _result = Completer<Sample>();
   final _at = DateTime.now().toUtc();
   final _clock = Stopwatch()..start();
+  int? _payload;
   final _stages = <String, double>{};
   List<String> addresses = const [];
   Family family;
-  String phase = '配置';
+  _Phase _phase = _Phase.configuration;
+  String get phase => _phase.label;
   void Function()? _abort;
 
   double get now => _clock.elapsedMicroseconds / 1000;
@@ -57,6 +84,7 @@ class _Attempt {
     _result.complete(
       Sample(
         target: target,
+        payloadBytes: _payload,
         at: _at,
         outcome: outcome,
         ms: outcome == Outcome.ok ? ms : null,
@@ -64,6 +92,9 @@ class _Attempt {
         addresses: List.unmodifiable(addresses),
         family: family,
         statusCode: code,
+        failedStage: outcome == Outcome.ok || outcome == Outcome.cancelled
+            ? null
+            : _phase.stage,
         detail: detail,
       ),
     );
@@ -104,7 +135,7 @@ class _Attempt {
       family = _family(remote);
       addresses = [remote.address];
 
-      phase = 'TCP';
+      _phase = _Phase.tcp;
       var start = now;
       final connection = await _connect(remote, port);
       if (connection == null) return;
@@ -114,7 +145,7 @@ class _Attempt {
       }
       RawSocket socket = connection;
       if (protocol == Protocol.tls || protocol == Protocol.https) {
-        phase = 'TLS';
+        _phase = _Phase.tls;
         start = now;
         // Retain the raw socket so a stalled handshake can be stopped, too.
         final tls = await RawSecureSocket.secure(
@@ -139,10 +170,21 @@ class _Attempt {
       _finish(Outcome.tlsError, 'TLS 握手或证书校验失败');
     } on TlsException {
       _finish(Outcome.tlsError, 'TLS 通信失败');
+    } on TimeoutException {
+      _finish(Outcome.timeout, '$phase 超时');
+    } on CancelledException {
+      _finish(Outcome.cancelled, '已取消');
     } on SocketException catch (error) {
       final outcome = _socketFailure(error.osError?.errorCode);
       // Never copy OS error text, host names or arbitrary server data.
-      _finish(outcome, '$phase 失败');
+      if (outcome == Outcome.timeout) {
+        _finish(Outcome.timeout, '$phase 超时');
+      } else {
+        _finish(
+          _phase == _Phase.systemDns ? Outcome.dnsError : outcome,
+          '$phase 失败',
+        );
+      }
     } on FormatException {
       _finish(Outcome.error, '$phase 格式无效');
     } on UnsupportedError {
@@ -190,7 +232,7 @@ class _Attempt {
   static int _pendingLookups = 0;
 
   Future<InternetAddress?> _resolve() async {
-    phase = '系统 DNS';
+    _phase = _Phase.systemDns;
     if (_pendingLookups >= 16) {
       _finish(Outcome.error, '系统解析队列已满');
       return null;
@@ -203,10 +245,11 @@ class _Attempt {
     _pendingLookups++;
     try {
       final start = now;
-      final ips = await InternetAddress.lookup(target.host, type: type);
+      final ips = await lookup(target.host, type: type);
+      if (_result.isCompleted) return null;
       _stages['dns'] = now - start;
       if (ips.isEmpty) {
-        _finish(Outcome.error, '系统解析未返回地址');
+        _finish(Outcome.dnsError, '系统解析未返回地址');
         return null;
       }
       addresses = ips.map((ip) => ip.address).toSet().toList();
@@ -236,6 +279,8 @@ class _Attempt {
   }
 
   Future<void> _wireDns(int port) async {
+    final udp = target.dnsMode == DnsMode.udp;
+    _phase = udp ? _Phase.udpDns : _Phase.tcpDns;
     final resolver = InternetAddress.tryParse(target.dnsServer ?? '');
     if (resolver == null ||
         resolver.isMulticast ||
@@ -246,8 +291,6 @@ class _Attempt {
     if (family == Family.auto) family = Family.ipv4;
     final query = DnsQuery(target.host, family);
     final packet = query.encode();
-    final udp = target.dnsMode == DnsMode.udp;
-    phase = udp ? 'UDP DNS' : 'TCP DNS';
     final start = now;
     final Uint8List response;
     if (udp) {
@@ -268,7 +311,9 @@ class _Attempt {
       if (socket.send(packet, resolver, port) != packet.length) {
         throw const SocketException('send');
       }
+      _payload = packet.length;
       response = await _datagram(socket, resolver, port, query);
+      _payload = packet.length + response.length;
     } else {
       final socket = await _connect(resolver, port);
       if (socket == null) return;
@@ -334,7 +379,7 @@ class _Attempt {
   }
 
   Future<void> _http(RawSocket socket, Uint8List request) async {
-    phase = 'HTTP 发送';
+    _phase = _Phase.send;
     final parser = _HeadParser();
     final start = now;
     late double sent;
@@ -347,7 +392,7 @@ class _Attempt {
         if (first == null) {
           first = now;
           _stages['ttfb'] = first! - sent;
-          phase = 'HTTP 响应头';
+          _phase = _Phase.download;
         }
         final status = parser.add(chunk);
         if (status != null) total = now;
@@ -356,11 +401,12 @@ class _Attempt {
       onSent: () {
         sent = now;
         _stages['send'] = sent - start;
-        phase = 'HTTP 首字节';
+        _phase = _Phase.ttfb;
       },
     );
     _stages['download'] = total - first!;
     _stages['total'] = total;
+    _phase = _Phase.http;
     final (outcome, note) = switch (status) {
       >= 200 && < 300 => (Outcome.ok, '可达'),
       >= 300 && < 400 => (Outcome.ok, '未跟随重定向'),
@@ -384,6 +430,7 @@ class _Attempt {
     await for (final event in socket) {
       if (event == RawSocketEvent.write && offset < bytes.length) {
         offset += socket.write(bytes, offset);
+        _payload = offset;
         if (offset == bytes.length) {
           onSent?.call();
         } else {
@@ -393,6 +440,7 @@ class _Attempt {
         if (offset != bytes.length) throw const FormatException();
         final chunk = socket.read(16384);
         if (chunk == null || chunk.isEmpty) continue;
+        _payload = (_payload ?? 0) + chunk.length;
         final result = receive(chunk);
         if (result != null) return result;
       } else if (event == RawSocketEvent.readClosed ||

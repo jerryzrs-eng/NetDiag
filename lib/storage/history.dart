@@ -21,9 +21,13 @@ class History {
         () => DynamicLibrary.open('winsqlite3.dll'),
       );
     }
-    return History(
-      path == ':memory:' ? sqlite3.openInMemory() : sqlite3.open(path),
-    );
+    final db = path == ':memory:' ? sqlite3.openInMemory() : sqlite3.open(path);
+    try {
+      return History(db);
+    } catch (_) {
+      db.dispose();
+      rethrow;
+    }
   }
 
   void _migrate() {
@@ -74,6 +78,12 @@ class History {
       sample.target.protocol.name,
       sample.family.name,
       sample.path,
+      sample.environment,
+      sample.target.effectivePort,
+      sample.target.path,
+      sample.target.dnsMode.name,
+      sample.target.dnsServer,
+      sample.target.family.name,
     ]);
     _transaction(() {
       db.execute('INSERT INTO samples VALUES(?,?)', [

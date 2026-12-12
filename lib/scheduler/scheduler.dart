@@ -96,7 +96,9 @@ class ProbeScheduler {
         result = await probe
             .run(t, attempt)
             .timeout(
-              Duration(milliseconds: t.timeoutMs),
+              // Real probes own their deadlines and keep the completed stages.
+              // Let their timeout reach us before the stuck-probe watchdog.
+              Duration(milliseconds: t.timeoutMs + 100),
               onTimeout: () {
                 attempt.cancel();
                 return failure(Outcome.timeout);

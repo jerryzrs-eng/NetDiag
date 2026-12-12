@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netdiag/core/models.dart';
 import 'package:netdiag/probes/dns_wire.dart';
 import 'package:netdiag/probes/transport.dart';
+import 'package:netdiag/scheduler/scheduler.dart';
 
 final loopback = InternetAddress.loopbackIPv4;
 
@@ -72,10 +74,120 @@ void main() {
     final target = dns(DnsMode.system, 53, family: Family.ipv4);
     final result = await probe.run(target, CancelToken());
     expect(result.outcome, Outcome.ok);
+    expect(result.failedStage, isNull);
     expect(result.family, Family.ipv4);
     expect(result.addresses, contains(loopback.address));
     expect(result.ms, result.stages['dns']);
     expect(result.detail, contains('缓存未知'));
+  });
+
+  test(
+    'system lookup errors are DNS failures for direct and nested probes',
+    () async {
+      final failing = TransportProbe(
+        lookup: (host, {required type}) async {
+          expect(type, InternetAddressType.IPv4);
+          throw const SocketException('private OS message');
+        },
+      );
+      for (final protocol in Protocol.values.where((p) => p != Protocol.icmp)) {
+        final target = dns(
+          DnsMode.system,
+          53,
+          family: Family.ipv4,
+        ).withChanges({'protocol': protocol.name});
+        final sample = await failing.run(target, CancelToken());
+        expect(sample.outcome, Outcome.dnsError, reason: protocol.name);
+        expect(sample.failedStage, 'dns');
+        expect(sample.detail, isNot(contains('private')));
+        expect(sample.stages, isEmpty);
+        expect(sample.ms, isNull);
+        expect(sample.addresses, isEmpty);
+        expect(Sample.fromJson(sample.toJson()).failedStage, 'dns');
+      }
+    },
+  );
+
+  test(
+    'empty system answer keeps measured reply time without a success',
+    () async {
+      final empty = TransportProbe(lookup: (_, {required type}) async => []);
+      final sample = await empty.run(dns(DnsMode.system, 53), CancelToken());
+      expect(sample.outcome, Outcome.dnsError);
+      expect(sample.failedStage, 'dns');
+      expect(sample.stages.keys, ['dns']);
+      expect(sample.ms, isNull);
+    },
+  );
+
+  test(
+    'system timeout remains a DNS timeout, including OS timeout codes',
+    () async {
+      final code = Platform.isWindows
+          ? 10060
+          : Platform.isMacOS || Platform.isIOS
+          ? 60
+          : 110;
+      for (final error in [
+        SocketException('fixture', osError: OSError('fixture', code)),
+        TimeoutException('fixture'),
+      ]) {
+        final delayed = TransportProbe(
+          lookup: (_, {required type}) async => throw error,
+        );
+        final sample = await delayed.run(
+          dns(DnsMode.system, 53),
+          CancelToken(),
+        );
+        expect(sample.outcome, Outcome.timeout);
+        expect(sample.failedStage, 'dns');
+        expect(sample.stages, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'scheduler retains nested DNS timeout and discards a late lookup',
+    () async {
+      final pending = Completer<List<InternetAddress>>();
+      final delayed = TransportProbe(
+        lookup: (_, {required type}) => pending.future,
+      );
+      final received = <Sample>[];
+      final scheduler = ProbeScheduler(delayed, received.add);
+      addTearDown(scheduler.close);
+      final target = dns(
+        DnsMode.system,
+        443,
+        timeout: 40,
+      ).withChanges({'protocol': 'https'});
+      scheduler.submit(target);
+      await scheduler.idle;
+      pending.complete([loopback]);
+      await pumpEventQueue();
+      final sample = received.single;
+      expect(sample.outcome, Outcome.timeout);
+      expect(sample.failedStage, 'dns');
+      expect(sample.addresses, isEmpty);
+      expect(sample.stages, isEmpty);
+      expect(sample.ms, isNull);
+    },
+  );
+
+  test('cancellation during a lookup never becomes a DNS failure', () async {
+    final pending = Completer<List<InternetAddress>>();
+    final delayed = TransportProbe(
+      lookup: (_, {required type}) => pending.future,
+    );
+    final token = CancelToken();
+    final action = delayed.run(dns(DnsMode.system, 53), token);
+    token.cancel();
+    final sample = await action;
+    pending.completeError(const SocketException('late failure'));
+    await pumpEventQueue();
+    expect(sample.outcome, Outcome.cancelled);
+    expect(sample.failedStage, isNull);
+    expect(sample.stages, isEmpty);
   });
 
   test(
@@ -104,6 +216,7 @@ void main() {
     final target = dns(DnsMode.udp, port, timeout: 200);
     final result = await probe.run(target, CancelToken());
     expect(result.outcome, Outcome.timeout);
+    expect(result.failedStage, 'dns');
     expect(result.ms, isNull);
     expect(result.stages, isEmpty);
   });
@@ -160,6 +273,7 @@ void main() {
         });
         final result = await probe.run(dns(DnsMode.udp, port), CancelToken());
         expect(result.outcome, outcome);
+        expect(result.failedStage, 'dns');
         expect(result.ms, isNull);
         expect(result.stages.keys, ['dns']);
         expect(result.detail, contains(label));

@@ -130,6 +130,7 @@ void main() {
     await server.close();
     final result = await probe.run(endpoint(Protocol.tcp, port), CancelToken());
     expect(result.outcome, Outcome.refused);
+    expect(result.failedStage, 'tcp');
     expect(result.ms, isNull);
     expect(result.stages.containsKey('tcp'), isFalse);
   });
@@ -167,6 +168,7 @@ void main() {
         'download',
         'total',
       ]);
+      expect(result.payloadBytes, greaterThan(80));
       expect(result.stages['ttfb'], greaterThan(15));
       expect(result.stages['download'], greaterThan(15));
       expect(result.ms, result.stages['total']);
@@ -196,6 +198,7 @@ void main() {
         );
         expect(requests, 1);
         expect(result.outcome, expected);
+        expect(result.failedStage, expected == Outcome.ok ? isNull : 'http');
         expect(result.statusCode, status);
         expect(result.ms, expected == Outcome.ok ? isNotNull : isNull);
         expect(result.stages, contains('total'));
@@ -215,6 +218,7 @@ void main() {
       );
       expect(result.outcome, Outcome.error);
       expect(result.statusCode, isNull);
+      expect(result.failedStage, 'download');
       expect(result.ms, isNull);
       expect(result.stages, contains('ttfb'));
       expect(result.stages, isNot(contains('download')));
@@ -253,6 +257,7 @@ void main() {
     final target = endpoint(Protocol.http, port, timeout: 200);
     final result = await probe.run(target, CancelToken());
     expect(result.outcome, Outcome.timeout);
+    expect(result.failedStage, 'ttfb');
     expect(result.ms, isNull);
     expect(result.stages.keys, ['tcp', 'send']);
     await closed.future.timeout(const Duration(seconds: 2));
@@ -270,6 +275,7 @@ void main() {
     });
     final result = await probe.run(endpoint(Protocol.tls, port), token);
     expect(result.outcome, Outcome.cancelled);
+    expect(result.failedStage, isNull);
     expect(result.stages.keys, ['tcp']);
     await closed.future.timeout(const Duration(seconds: 2));
   });
@@ -286,6 +292,7 @@ void main() {
       final target = endpoint(Protocol.https, port, host: 'localhost');
       final untrusted = await probe.run(target, CancelToken());
       expect(untrusted.outcome, Outcome.tlsError);
+      expect(untrusted.failedStage, 'tls');
       expect(untrusted.stages.keys, ['dns', 'tcp']);
       final mismatch = await trusted.run(
         endpoint(Protocol.https, port),
@@ -301,6 +308,7 @@ void main() {
       final https = await trusted.run(target, CancelToken());
       expect(https.ok, isTrue, reason: https.detail);
       expect(https.statusCode, 200);
+      expect(https.failedStage, isNull);
       expect(https.stages.keys, [
         'dns',
         'tcp',

@@ -130,8 +130,10 @@ try {
             sampleSpanSecondsIncludingWarmup = $history.sampleSpanSeconds
             quickCheckPassed = $history.quickCheckPassed
         }
+        observedPayloadBytesIncludingWarmup = $history.payloadBytes
+        samplesWithPayload = $history.samplesWithPayload
         trafficBytes = $null
-        trafficNote = '未测量。网卡总计数无法区分 NetDiag 与其他进程。'
+        trafficNote = '仅统计可见 HTTP、显式 DNS 和成功 IPv4 回显数据部分。线路总量未知，不含系统 DNS、TLS 握手、传输及链路开销。'
         exitCode = $app.ExitCode
     } | ConvertTo-Json -Depth 5
 } finally {

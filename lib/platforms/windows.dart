@@ -67,14 +67,19 @@ class WindowsNetwork implements NetworkPlatform {
   Future<Sample> ping(Target target, CancelToken token) async {
     final at = DateTime.now().toUtc();
     var family = target.family;
-    Sample end(Outcome outcome, [double? ms, String? ip]) => Sample(
-      target: target,
-      at: at,
-      outcome: outcome,
-      ms: ms,
-      family: family,
-      addresses: ip == null ? [] : [ip],
-    );
+    Sample end(Outcome outcome, [double? ms, String? ip, int? payload]) =>
+        Sample(
+          target: target,
+          at: at,
+          outcome: outcome,
+          ms: ms,
+          payloadBytes: payload,
+          failedStage: outcome == Outcome.ok
+              ? null
+              : (outcome == Outcome.dnsError ? 'dns' : 'icmp'),
+          family: family,
+          addresses: ip == null ? [] : [ip],
+        );
     if (!Platform.isWindows || target.host == '@gateway') {
       return end(Outcome.unsupported);
     }
@@ -107,12 +112,13 @@ class WindowsNetwork implements NetworkPlatform {
         Outcome.values.byName(raw['status']),
         (raw['ms'] as num?)?.toDouble(),
         ip.address,
+        raw['payloadBytes'],
       );
     } on TimeoutException {
       // Name lookup timed out before an ICMP echo was sent.
-      return end(Outcome.error);
+      return end(Outcome.dnsError);
     } on SocketException {
-      return end(Outcome.error);
+      return end(Outcome.dnsError);
     } on CancelledException {
       rethrow;
     } on ArgumentError {

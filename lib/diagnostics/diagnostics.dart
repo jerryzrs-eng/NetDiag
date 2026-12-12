@@ -63,6 +63,17 @@ class Finding {
         'region': s.target.region.name,
         'family': s.family.name,
         'outcome': s.outcome.name,
+        if (const {
+          'dns',
+          'tcp',
+          'tls',
+          'send',
+          'ttfb',
+          'download',
+          'icmp',
+          'http',
+        }.contains(s.failedStage))
+          'failedStage': s.failedStage,
         'ms': s.ms,
         'stages': {
           for (final key in [
@@ -124,12 +135,10 @@ class _Series {
       ? rows.sublist(rows.length - 16)
       : rows;
   late final Stats shortStats = Stats.of(recent);
-  bool get silent => icmp && shortStats.successes == 0 && shortStats.count >= 2;
+  bool get silent => icmp && shortStats.successes == 0 && failed;
   bool get healthy =>
       recent.length >= 2 && recent.reversed.take(2).every(reachable);
-  bool get failed =>
-      recent.length >= 2 &&
-      recent.reversed.take(2).every((s) => measured(s) && !reachable(s));
+  bool get failed => sustained((s) => !failedLookup(s) && !reachable(s));
   bool get linkFailed =>
       failed &&
       recent.reversed
@@ -174,7 +183,9 @@ class _Analysis {
       .toList();
   final result = <Finding>[];
   late final healthy = streams.where((s) => s.healthy).toList();
-  late final icmp = streams.where((s) => s.icmp).toList();
+  late final icmp = streams
+      .where((s) => s.icmp && !failedLookup(s.last))
+      .toList();
   late final healthyIp = icmp.where(
     (s) => s.healthy && !s.gateway && s.external,
   );
@@ -254,7 +265,7 @@ class _Analysis {
       add(
         'outage',
         '多个目标持续不可达，可能断网',
-        streams.expand((s) => s.run((r) => !reachable(r))),
+        streams.expand((s) => s.run((r) => !failedLookup(r) && !reachable(r))),
         '探测环境或出口策略异常也可能阻断多种协议。',
         '用网关回显与独立地址的 TCP 建连交叉验证。',
         '检查网线或无线连接，再核对路由器的上网状态。',
@@ -263,6 +274,7 @@ class _Analysis {
       return result;
     }
 
+    assessDnsFailures();
     compareProtocols();
     assessLinks();
     assessEndpoints();
@@ -281,8 +293,32 @@ class _Analysis {
   final conflicting = <_Series>{};
   Iterable<_Series> get echoes => icmp.where((s) => !silent.contains(s));
 
+  void assessDnsFailures() {
+    for (final s in streams) {
+      bool dnsFailed(Sample r) =>
+          failedLookup(r) || (s.protocol == Protocol.dns && !r.ok);
+      if (!s.sustained(dnsFailed)) continue;
+      final alternatives = healthy.where(
+        (o) =>
+            o.host == s.host &&
+            (o.protocol == Protocol.dns || _stage(o.last, 'dns') != null),
+      );
+      add(
+        'dnsFailure',
+        'DNS 查询连续失败',
+        s.run(dnsFailed),
+        '域名输入、缓存、解析器状态或到解析器的路径都可能影响查询。',
+        '同一解析器复测其他已知域名，再对比同一域名的不同解析方式。',
+        '核对域名和当前 DNS 配置，保留可用的响应码。解析失败时尚无法判断目标服务状态。',
+        support: _last(healthyIp),
+        conflicts: _last(alternatives),
+      );
+    }
+  }
+
   void compareProtocols() {
     for (final s in streams) {
+      if (failedLookup(s.last)) continue;
       final matching = services.where(
         (o) => samePath(s.last, o.last) && o.healthy,
       );
@@ -291,7 +327,7 @@ class _Analysis {
         add(
           'icmpSilent',
           '回显无响应，但其他协议可达',
-          s.run((r) => !r.ok),
+          s.run((r) => !failedLookup(r) && !r.ok),
           '可能有限速、回显过滤或协议走不同路径。',
           '对同一目标重复 HTTPS 检测。',
           '优先参考实际应用请求，避免把回显无响应当作服务中断。',
@@ -310,7 +346,7 @@ class _Analysis {
           add(
             'conflict',
             '同一目标的建连与应用结果矛盾',
-            s.run((r) => !r.ok),
+            s.run((r) => !failedLookup(r) && !r.ok),
             '可能是采样时差、地址轮换或协议分流。',
             '核对相同端口、地址族和时间段的结果。',
             '重复分层检测，暂时保留两组原始记录。',
@@ -324,7 +360,14 @@ class _Analysis {
 
   void assessLinks() {
     bool lossy(_Series s) =>
-        s.shortStats.count >= 5 &&
+        s.recent
+                .where(
+                  (r) =>
+                      r.ok ||
+                      (r.outcome == Outcome.timeout && !failedLookup(r)),
+                )
+                .length >=
+            5 &&
         (s.shortStats.lossRate ?? 0) > 0 &&
         s.shortStats.lossRate! >= t.lossRate;
     double limit(_Series s) => s.gateway
@@ -349,7 +392,8 @@ class _Analysis {
         '网关延迟高且回显丢失，局域网可能异常',
         s.recent.where(
           (r) =>
-              r.outcome == Outcome.timeout || (latency(r) ?? 0) > t.gatewayMs,
+              !failedLookup(r) &&
+              (r.outcome == Outcome.timeout || (latency(r) ?? 0) > t.gatewayMs),
         ),
         '网关自身也可能降低回显应答优先级。',
         '在相同时段比较有线、无线和另一台局域网设备。',
@@ -367,9 +411,10 @@ class _Analysis {
     );
     Iterable<Sample> degraded(_Series s) => s.recent.where(
       (r) =>
-          r.outcome == Outcome.timeout ||
-          r.outcome == Outcome.unreachable ||
-          (latency(r) ?? 0) > limit(s),
+          !failedLookup(r) &&
+          (r.outcome == Outcome.timeout ||
+              r.outcome == Outcome.unreachable ||
+              (latency(r) ?? 0) > limit(s)),
     );
     Iterable<Sample> examples(Iterable<_Series> selection) =>
         selection.map((s) => degraded(s).last);
@@ -408,7 +453,7 @@ class _Analysis {
         add(
           'noEcho',
           '目标未回复 ICMP 回显',
-          s.run((r) => !r.ok),
+          s.run((r) => !failedLookup(r) && !r.ok),
           '可能是目标限制回显或实际路径异常。',
           '对同一目标补充 TCP 或 HTTPS。',
           '查看应用是否也受影响，避免仅凭回显判断断网。',
@@ -421,7 +466,9 @@ class _Analysis {
         add(
           'loss',
           '回显超时比例偏高',
-          s.recent.where((r) => r.outcome == Outcome.timeout),
+          s.recent.where(
+            (r) => r.outcome == Outcome.timeout && !failedLookup(r),
+          ),
           '可能存在链路丢包、目标限速或回显过滤。',
           '对比网关与其他公网目标的超时分布。',
           '检查超时是否与卡顿时间一致。',
@@ -483,7 +530,7 @@ class _Analysis {
       add(
         'ipv6',
         '相同目标的 IPv6 连通性异常',
-        s.run((r) => !reachable(r)),
+        s.run((r) => !failedLookup(r) && !reachable(r)),
         'IPv6 路由、地址配置或目标的 IPv6 服务都可能有影响。',
         '补充另一双栈目标的等协议检测。',
         '确认本机获得 IPv6 地址，并查看路由器的 IPv6 状态。',
@@ -498,11 +545,8 @@ class _Analysis {
       (s) => !s.icmp && !conflicting.contains(s) && !v6Problems.contains(s),
     )) {
       final dns = s.protocol == Protocol.dns;
+      if (failedLookup(s.last) || (dns && !s.last.ok)) continue;
       bool dnsSlow(Sample r) => (_stage(r, 'dns') ?? 0) > t.dnsMs;
-      bool dnsFailed(Sample r) =>
-          r.outcome == Outcome.nxdomain ||
-          r.outcome == Outcome.servfail ||
-          (dns && !r.ok);
       bool tcpSlow(Sample r) =>
           (_stage(r, 'tcp') ?? 0) > t.tcpMs && _fast(r, 'dns', t.dnsMs);
       bool tlsSlow(Sample r) =>
@@ -511,23 +555,14 @@ class _Analysis {
           (_stage(r, 'ttfb') ?? 0) > t.ttfbMs &&
           _fast(r, 'tcp', t.tcpMs) &&
           (r.target.protocol == Protocol.http || _fast(r, 'tls', t.tlsMs));
-      bool refused(Sample r) => r.outcome == Outcome.refused;
+      bool refused(Sample r) =>
+          r.outcome == Outcome.refused && !failedLookup(r);
       bool tlsError(Sample r) => r.outcome == Outcome.tlsError;
       bool denied(Sample r) =>
           r.outcome == Outcome.denied ||
           r.statusCode == 401 ||
           r.statusCode == 403;
-      if (s.sustained(dnsFailed)) {
-        add(
-          'dnsFailure',
-          'DNS 查询连续失败',
-          s.run(dnsFailed),
-          '域名不存在、解析器拒答、超时或路径异常均需区分。',
-          '核对错误码，用同一解析器查询其他已知域名。',
-          '检查域名输入和当前 DNS 配置，保留响应码。',
-          support: _last(healthyIp),
-        );
-      } else if (s.sustained(dnsSlow)) {
+      if (s.sustained(dnsSlow)) {
         add(
           'dnsSlow',
           'DNS 查询阶段耗时偏高',
@@ -606,7 +641,7 @@ class _Analysis {
         add(
           isolated ? 'singleService' : 'service',
           isolated ? '单一服务或其访问路径异常' : '应用探测连续异常',
-          s.run((r) => !r.ok),
+          s.run((r) => !failedLookup(r) && !r.ok),
           '可能是服务状态、请求方法限制或特定访问路径异常。',
           '对比其他站点并核对该服务的 HTTP 状态码。',
           '检查目标地址，用通常使用的客户端复测。',

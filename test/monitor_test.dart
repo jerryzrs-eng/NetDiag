@@ -138,6 +138,25 @@ void main() {
     expect(monitor.events.first.id, isNot(event.id));
   });
 
+  for (final invalid in ['future', 'malformed']) {
+    test('数据库异常不会恢复默认公网探测 $invalid', () async {
+      final history = History.openAt('${folder.path}/netdiag.db');
+      if (invalid == 'future') {
+        history.db.userVersion = 9;
+      } else {
+        history.set('theme', 'invalid');
+      }
+      history.close();
+      final recovery = Monitor.open(folder, platform, probe, [_dns]);
+      addTearDown(recovery.shutdown);
+      await recovery.start();
+      expect(recovery.warning, isNotNull);
+      expect(recovery.paused, isTrue);
+      expect(probe.calls, isEmpty);
+      await recovery.shutdown();
+    });
+  }
+
   test('暂停中止在途任务，暂停标记不补测，恢复及退出不遗留任务', () async {
     probe.block = true;
     await monitor.start();
@@ -189,6 +208,10 @@ void main() {
       '192.0.2.1',
       '192.0.2.2',
     ]);
+    expect(
+      monitor.around(monitor.events.single).map((s) => s.environment).toSet(),
+      hasLength(2),
+    );
     await monitor.readNetwork();
     expect(monitor.events, hasLength(1));
   });

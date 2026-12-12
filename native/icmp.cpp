@@ -91,11 +91,13 @@ std::string Ping(const char* numeric_ip, int timeout_ms) {
 
   DWORD status;
   DWORD rtt;
+  DWORD received = 0;
   if (ipv4) {
     ICMP_ECHO_REPLY echo;
     std::memcpy(&echo, reply, sizeof(echo));
     status = echo.Status;
     rtt = echo.RoundTripTime;
+    received = echo.DataSize;
   } else {
     ICMPV6_ECHO_REPLY echo;
     std::memcpy(&echo, reply, sizeof(echo));
@@ -106,6 +108,8 @@ std::string Ping(const char* numeric_ip, int timeout_ms) {
   if (status != IP_SUCCESS) {
     return Failure(status);
   }
-  return "{\"status\":\"ok\",\"ms\":" + std::to_string(rtt) + "}";
+  const std::string payload = ipv4 ? ",\"payloadBytes\":" +
+      std::to_string(sizeof(body) + received) : "";
+  return "{\"status\":\"ok\",\"ms\":" + std::to_string(rtt) + payload + "}";
 }
 }  // namespace netdiag

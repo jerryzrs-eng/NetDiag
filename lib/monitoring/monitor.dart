@@ -26,10 +26,45 @@ class Monitor extends ChangeNotifier {
     dnsLimit = store.setting('dnsLimit') ?? 300;
     closeToTray = store.setting('tray') ?? true;
     paused = store.setting('paused') ?? false;
+    if (!const ['system', 'light', 'dark'].contains(theme) ||
+        !const [1, 3, 7, 14, 30].contains(retention) ||
+        !const [100, 200, 300, 500, 600, 1000].contains(dnsLimit) ||
+        targets.length > 64 ||
+        targets.any(
+          (t) => t.intervalSec < 2 || t.timeoutMs <= 0 || t.timeoutMs > 30000,
+        )) {
+      throw const FormatException('Invalid configuration');
+    }
     _prune();
     events = store.events();
   }
 
+  static Monitor open(
+    Directory folder,
+    NetworkPlatform platform,
+    Probe probe,
+    List<Target> defaults,
+  ) {
+    History? history;
+    try {
+      folder.createSync(recursive: true);
+      history = History.openAt('${folder.path}/netdiag.db');
+      return Monitor(history, platform, probe, defaults, folder);
+    } catch (_) {
+      history?.close();
+      return Monitor(
+          History.openAt(':memory:'),
+          platform,
+          probe,
+          defaults,
+          folder,
+        )
+        ..paused = true
+        ..warning = '历史或设置读取失败，已暂停。恢复将使用默认目标，本次数据只保留至退出。';
+    }
+  }
+
+  String _environment = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
   final History store;
   final Directory folder;
   final NetworkPlatform platform;
@@ -124,11 +159,14 @@ class Monitor extends ChangeNotifier {
       tx = rate('tx');
       _lastRead = stamp;
       if (changed && old.isNotEmpty) {
+        _environment = now().microsecondsSinceEpoch.toRadixString(36);
         _event('network', '默认网络发生变化');
         scheduler.cancel();
         samples.clear();
       }
-      if (changed || old.isEmpty) _save(() => store.environment(network));
+      if (changed || old.isEmpty) {
+        _save(() => store.environment({...network, 'segment': _environment}));
+      }
       refresh();
     } catch (_) {
       network = {};
@@ -147,11 +185,12 @@ class Monitor extends ChangeNotifier {
   Iterable<Target> get enabled =>
       targets.where((t) => t.enabled && t.host.isNotEmpty).map(resolve);
   void _schedule() {
-    if (!paused && !_closed && !_polling) scheduler.tick(enabled);
+    if (!paused && !_closed && !_polling && !busy) scheduler.tick(enabled);
   }
 
   void _record(Sample sample) {
     if (_closed || sample.simulated) return;
+    sample = sample.inEnvironment(_environment);
     _save(() => store.write(sample));
     samples.add(sample);
     samples.sort((a, b) => a.at.compareTo(b.at));

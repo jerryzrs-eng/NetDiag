@@ -28,6 +28,7 @@ String status(Sample s) => switch (s.outcome) {
   Outcome.tlsError => '握手失败',
   Outcome.httpError => 'HTTP ${s.statusCode ?? "异常"}',
   Outcome.nxdomain => '域名不存在',
+  Outcome.dnsError => '系统解析失败',
   Outcome.servfail => '解析服务异常',
   Outcome.unsupported => '不可用',
   Outcome.cancelled => '已取消',
