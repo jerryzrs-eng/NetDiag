@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
+
 import '../core/models.dart';
 
 /// A single pending slot per target. A missed timer tick never creates backlog.
@@ -10,7 +12,11 @@ class ProbeScheduler {
     this.parallelism = 4,
     this.capacity = 64,
     this.retries = 0,
-  }) : assert(parallelism > 0 && capacity > 0 && retries >= 0 && retries <= 2);
+  }) {
+    if (parallelism < 1 || capacity < 1 || retries < 0 || retries > 2) {
+      throw ArgumentError('Invalid scheduler limits');
+    }
+  }
   final Probe probe;
   final void Function(Sample) receive;
   final int parallelism, capacity, retries;
@@ -31,8 +37,9 @@ class ProbeScheduler {
 
   void tick(Iterable<Target> targets) {
     for (final t in targets) {
-      if (t.enabled && (_next[t.id] ?? 0) <= _clock.elapsedMilliseconds)
+      if (t.enabled && (_next[t.id] ?? 0) <= _clock.elapsedMilliseconds) {
         submit(t);
+      }
     }
   }
 
@@ -40,8 +47,9 @@ class ProbeScheduler {
     if (_closed ||
         pending + running >= capacity ||
         _active.containsKey(target.id) ||
-        _queue.any((t) => t.id == target.id))
+        _queue.any((t) => t.id == target.id)) {
       return false;
+    }
     _next[target.id] = _clock.elapsedMilliseconds + target.intervalSec * 1000;
     _queue.addLast(target);
     _pump();
@@ -73,8 +81,16 @@ class ProbeScheduler {
       final start = DateTime.now().toUtc();
       final attempt = CancelToken();
       final detach = job.onCancel(attempt.cancel);
-      Sample failure(Outcome why) =>
-          Sample(target: t, at: start, outcome: why, family: t.family);
+      Sample failure(Outcome why) => Sample(
+        target: t,
+        at: start,
+        outcome: why,
+        family: switch (InternetAddress.tryParse(t.host)?.type) {
+          InternetAddressType.IPv4 => Family.ipv4,
+          InternetAddressType.IPv6 => Family.ipv6,
+          _ => t.family,
+        },
+      );
       Sample result;
       try {
         result = await probe
@@ -99,8 +115,9 @@ class ProbeScheduler {
       if (job.cancelled || result.outcome == Outcome.cancelled) return;
       receive(result);
       if (result.outcome != Outcome.timeout &&
-          result.outcome != Outcome.unreachable)
+          result.outcome != Outcome.unreachable) {
         break;
+      }
     }
   }
 

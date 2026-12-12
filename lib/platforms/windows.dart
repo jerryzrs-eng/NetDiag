@@ -1,44 +1,52 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+
 import '../core/models.dart';
 
 // Only plain data crosses isolates. Win32 calls may block up to the ICMP deadline.
 Map<String, dynamic> _invoke(String? address, int timeout) {
-  final dll = DynamicLibrary.open(
-    '${File(Platform.resolvedExecutable).parent.path}\\netdiag_native.dll',
-  );
-  final free = dll
-      .lookupFunction<
-        Void Function(Pointer<Utf8>),
-        void Function(Pointer<Utf8>)
-      >('nd_free');
-  Pointer<Utf8> result;
-  if (address == null) {
-    result = dll
-        .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
-          'nd_snapshot',
-        )();
-  } else {
-    final input = address.toNativeUtf8();
-    try {
-      result = dll
-          .lookupFunction<
-            Pointer<Utf8> Function(Pointer<Utf8>, Int32),
-            Pointer<Utf8> Function(Pointer<Utf8>, int)
-          >('nd_ping')(input, timeout);
-    } finally {
-      malloc.free(input);
-    }
-  }
-  if (result == nullptr) throw StateError('Native call failed');
+  const override = String.fromEnvironment('NETDIAG_NATIVE_DIR');
+  final directory = override.isEmpty
+      ? File(Platform.resolvedExecutable).parent.path
+      : override;
+  final dll = DynamicLibrary.open('$directory\\netdiag_native.dll');
   try {
-    return jsonDecode(result.toDartString()) as Map<String, dynamic>;
+    final free = dll
+        .lookupFunction<
+          Void Function(Pointer<Utf8>),
+          void Function(Pointer<Utf8>)
+        >('nd_free');
+    Pointer<Utf8> result;
+    if (address == null) {
+      result = dll
+          .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
+            'nd_snapshot',
+          )();
+    } else {
+      final input = address.toNativeUtf8();
+      try {
+        result = dll
+            .lookupFunction<
+              Pointer<Utf8> Function(Pointer<Utf8>, Int32),
+              Pointer<Utf8> Function(Pointer<Utf8>, int)
+            >('nd_ping')(input, timeout);
+      } finally {
+        malloc.free(input);
+      }
+    }
+    if (result == nullptr) throw StateError('Native call failed');
+    try {
+      return jsonDecode(result.toDartString()) as Map<String, dynamic>;
+    } finally {
+      free(result);
+    }
   } finally {
-    free(result);
+    dll.close();
   }
 }
 
@@ -48,9 +56,8 @@ class WindowsNetwork implements NetworkPlatform {
   Future<Map<String, dynamic>> snapshot() async {
     if (!Platform.isWindows) return {};
     try {
-      return await Isolate.run(
-        () => _invoke(null, 0),
-      ).timeout(const Duration(seconds: 5));
+      return await Isolate.run(() => _invoke(null, 0))
+          .timeout(const Duration(seconds: 5));
     } catch (_) {
       return {};
     }
@@ -68,8 +75,9 @@ class WindowsNetwork implements NetworkPlatform {
       family: family,
       addresses: ip == null ? [] : [ip],
     );
-    if (!Platform.isWindows || target.host == '@gateway')
+    if (!Platform.isWindows || target.host == '@gateway') {
       return end(Outcome.unsupported);
+    }
     final timer = Stopwatch()..start();
     try {
       token.check();
@@ -86,8 +94,9 @@ class WindowsNetwork implements NetworkPlatform {
       final actual = ip.type == InternetAddressType.IPv4
           ? Family.ipv4
           : Family.ipv6;
-      if (family != Family.auto && actual != family)
+      if (family != Family.auto && actual != family) {
         return end(Outcome.unsupported);
+      }
       family = actual;
       final left = target.timeoutMs - timer.elapsedMilliseconds;
       if (left <= 0) return end(Outcome.timeout);
@@ -99,6 +108,9 @@ class WindowsNetwork implements NetworkPlatform {
         (raw['ms'] as num?)?.toDouble(),
         ip.address,
       );
+    } on TimeoutException {
+      // Name lookup timed out before an ICMP echo was sent.
+      return end(Outcome.error);
     } on SocketException {
       return end(Outcome.error);
     } on CancelledException {
