@@ -1,0 +1,160 @@
+[
+  {
+    "id": "gateway",
+    "name": "默认网关",
+    "host": "@gateway",
+    "protocol": "icmp",
+    "region": "gateway",
+    "group": "局域网",
+    "intervalSec": 5,
+    "enabled": true,
+    "timeoutMs": 2000
+  },
+  {
+    "id": "cn",
+    "name": "国内公网",
+    "host": "223.5.5.5",
+    "protocol": "icmp",
+    "region": "domestic",
+    "group": "国内公网",
+    "intervalSec": 5,
+    "enabled": true,
+    "timeoutMs": 2000
+  },
+  {
+    "id": "global",
+    "name": "国际公网",
+    "host": "1.1.1.1",
+    "protocol": "icmp",
+    "region": "global",
+    "group": "国际公网",
+    "intervalSec": 5,
+    "enabled": true,
+    "timeoutMs": 2000
+  },
+  {
+    "id": "dns",
+    "name": "系统解析",
+    "host": "www.baidu.com",
+    "protocol": "dns",
+    "region": "domestic",
+    "group": "系统 DNS",
+    "intervalSec": 30,
+    "enabled": true,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "baidu",
+    "name": "百度",
+    "host": "www.baidu.com",
+    "protocol": "https",
+    "region": "domestic",
+    "group": "国内网站",
+    "intervalSec": 180,
+    "enabled": true,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "git",
+    "name": "GitHub",
+    "host": "github.com",
+    "protocol": "https",
+    "region": "global",
+    "group": "国际网站",
+    "intervalSec": 180,
+    "enabled": true,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "router",
+    "name": "旁路由（请编辑地址）",
+    "host": "",
+    "protocol": "icmp",
+    "region": "lan",
+    "group": "局域网",
+    "intervalSec": 5,
+    "enabled": false,
+    "timeoutMs": 2000
+  },
+  {
+    "id": "tencent",
+    "name": "腾讯公共 DNS",
+    "host": "www.qq.com",
+    "protocol": "dns",
+    "region": "domestic",
+    "group": "国内公共 DNS",
+    "intervalSec": 30,
+    "enabled": false,
+    "timeoutMs": 5500,
+    "dnsServer": "119.29.29.29",
+    "dnsMode": "udp"
+  },
+  {
+    "id": "google-dns",
+    "name": "Google DNS",
+    "host": "www.google.com",
+    "protocol": "dns",
+    "region": "global",
+    "group": "国际公共 DNS",
+    "intervalSec": 30,
+    "enabled": false,
+    "timeoutMs": 5500,
+    "dnsServer": "8.8.8.8",
+    "dnsMode": "udp"
+  },
+  {
+    "id": "bili",
+    "name": "哔哩哔哩",
+    "host": "www.bilibili.com",
+    "protocol": "https",
+    "region": "domestic",
+    "group": "国内网站",
+    "intervalSec": 180,
+    "enabled": false,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "google",
+    "name": "Google",
+    "host": "www.google.com",
+    "protocol": "https",
+    "region": "global",
+    "group": "国际网站",
+    "intervalSec": 180,
+    "enabled": false,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "openai",
+    "name": "ChatGPT",
+    "host": "chatgpt.com",
+    "protocol": "https",
+    "region": "global",
+    "group": "AI 服务",
+    "intervalSec": 180,
+    "enabled": false,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "claude",
+    "name": "Claude",
+    "host": "claude.ai",
+    "protocol": "https",
+    "region": "global",
+    "group": "AI 服务",
+    "intervalSec": 180,
+    "enabled": false,
+    "timeoutMs": 5500
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini",
+    "host": "gemini.google.com",
+    "protocol": "https",
+    "region": "global",
+    "group": "AI 服务",
+    "intervalSec": 180,
+    "enabled": false,
+    "timeoutMs": 5500
+  }
+]
